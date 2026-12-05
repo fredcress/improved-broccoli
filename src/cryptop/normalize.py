@@ -18,7 +18,7 @@ from dataclasses import dataclass, field
 from datetime import timedelta
 from decimal import Decimal
 
-from .models import GBP, ZERO, EventKind, IncomeEvent, TaxEvent, Transaction, TxType
+from .models import FIAT, GBP, ZERO, EventKind, IncomeEvent, TaxEvent, Transaction, TxType
 from .uk.taxyear import uk_date
 
 
@@ -41,13 +41,17 @@ def _is_gbp(asset: str | None) -> bool:
     return asset is not None and asset.upper() == GBP
 
 
+def _is_fiat(asset: str | None) -> bool:
+    return asset is not None and asset.upper() in FIAT
+
+
 def _trade_value(tx: Transaction) -> Decimal:
     if _is_gbp(tx.sent_asset):
         return tx.sent_amount
     if _is_gbp(tx.received_asset):
         return tx.received_amount
     if tx.value_gbp is None:
-        raise NormalizeError(f"{tx.source}: crypto-to-crypto trade needs value_gbp")
+        raise NormalizeError(f"{tx.source}: trade without a GBP side needs value_gbp")
     return tx.value_gbp
 
 
@@ -68,7 +72,7 @@ def _fee_value(tx: Transaction, trade_value: Decimal | None) -> Decimal:
 
 
 def _fee_disposal(tx: Transaction, fee_gbp: Decimal) -> list[TaxEvent]:
-    if not tx.fee_amount or _is_gbp(tx.fee_asset):
+    if not tx.fee_amount or _is_fiat(tx.fee_asset):
         return []
     return [TaxEvent(uk_date(tx.timestamp), tx.fee_asset, EventKind.DISPOSAL,
                      tx.fee_amount, fee_gbp, source=tx.source, note="fee")]
@@ -80,15 +84,17 @@ def normalize_tx(tx: Transaction, out: Normalized) -> None:
     if tx.type is TxType.TRADE:
         if not (tx.sent_asset and tx.sent_amount and tx.received_asset and tx.received_amount):
             raise NormalizeError(f"{tx.source}: trade needs sent and received legs")
+        if _is_fiat(tx.sent_asset) and _is_fiat(tx.received_asset):
+            return  # currency exchange, e.g. EUR -> GBP: no crypto involved
         value = _trade_value(tx)
         fee = _fee_value(tx, value)
-        if _is_gbp(tx.sent_asset):  # buy with GBP: fee adds to cost
+        if _is_fiat(tx.sent_asset):  # buy with GBP/EUR/...: fee adds to cost
             out.events.append(TaxEvent(day, tx.received_asset, EventKind.ACQUISITION,
                                        tx.received_amount, value + fee, source=tx.source))
         else:
             out.events.append(TaxEvent(day, tx.sent_asset, EventKind.DISPOSAL,
                                        tx.sent_amount, value, fees=fee, source=tx.source))
-            if not _is_gbp(tx.received_asset):
+            if not _is_fiat(tx.received_asset):
                 out.events.append(TaxEvent(day, tx.received_asset, EventKind.ACQUISITION,
                                            tx.received_amount, value, source=tx.source))
         out.events.extend(_fee_disposal(tx, fee))
@@ -98,7 +104,7 @@ def normalize_tx(tx: Transaction, out: Normalized) -> None:
             raise NormalizeError(f"{tx.source}: income needs received leg and value_gbp")
         out.income.append(IncomeEvent(day, tx.received_asset, tx.received_amount,
                                       tx.value_gbp, tx.label, tx.source))
-        if not _is_gbp(tx.received_asset):
+        if not _is_fiat(tx.received_asset):
             out.events.append(TaxEvent(day, tx.received_asset, EventKind.ACQUISITION,
                                        tx.received_amount, tx.value_gbp, source=tx.source,
                                        note=tx.label or "income"))
@@ -107,7 +113,7 @@ def normalize_tx(tx: Transaction, out: Normalized) -> None:
     elif tx.type is TxType.GIFT_IN:
         if not (tx.received_asset and tx.received_amount) or tx.value_gbp is None:
             raise NormalizeError(f"{tx.source}: gift_in needs received leg and value_gbp")
-        if not _is_gbp(tx.received_asset):
+        if not _is_fiat(tx.received_asset):
             out.events.append(TaxEvent(day, tx.received_asset, EventKind.ACQUISITION,
                                        tx.received_amount, tx.value_gbp, source=tx.source,
                                        note="gift received"))
@@ -116,7 +122,7 @@ def normalize_tx(tx: Transaction, out: Normalized) -> None:
         if not (tx.sent_asset and tx.sent_amount) or tx.value_gbp is None:
             raise NormalizeError(f"{tx.source}: {tx.type.value} needs sent leg and value_gbp")
         fee = _fee_value(tx, tx.value_gbp)
-        if not _is_gbp(tx.sent_asset):
+        if not _is_fiat(tx.sent_asset):
             out.events.append(TaxEvent(day, tx.sent_asset, EventKind.DISPOSAL, tx.sent_amount,
                                        tx.value_gbp, fees=fee, source=tx.source,
                                        note=tx.type.value))
@@ -128,7 +134,7 @@ def normalize_tx(tx: Transaction, out: Normalized) -> None:
 
     elif tx.type in (TxType.DEPOSIT, TxType.WITHDRAWAL):
         asset = tx.received_asset or tx.sent_asset
-        if asset and not _is_gbp(asset):
+        if asset and not _is_fiat(asset):
             out.unmatched.append(tx)
         out.events.extend(_fee_disposal(tx, _fee_value(tx, None)))
 

@@ -222,5 +222,36 @@ class Pairing(unittest.TestCase):
         self.assertEqual((cash.count, cash.qty, cash.gbp), (2, D(12), D(2)))
 
 
+class ForeignFiat(unittest.TestCase):
+    def test_buy_with_eur_uses_gbp_value(self):
+        n = normalize([tx("2024-06-01T12:00", TxType.TRADE, sent_amount=D(1000), sent_asset="EUR",
+                          received_amount=D(1000), received_asset="CRO", value_gbp=D(850),
+                          fee_amount=D(10), fee_asset="EUR")])
+        self.assertEqual(n.errors, [])
+        [e] = n.events  # no EUR disposal, no EUR fee disposal
+        self.assertEqual((e.asset, e.kind, e.gbp), ("CRO", ACQ, D("858.5")))  # fee £8.50 by rate
+
+    def test_sell_for_eur_is_disposal_at_gbp_value(self):
+        n = normalize([tx("2024-06-01T12:00", TxType.TRADE, sent_amount=D(1), sent_asset="BTC",
+                          received_amount=D(60000), received_asset="EUR", value_gbp=D(51000))])
+        [e] = n.events
+        self.assertEqual((e.asset, e.kind, e.gbp), ("BTC", DISP, D(51000)))
+
+    def test_eur_to_gbp_exchange_ignored(self):
+        n = normalize([tx("2024-06-01T12:00", TxType.TRADE, sent_amount=D(100), sent_asset="EUR",
+                          received_amount=D(85), received_asset="GBP")])
+        self.assertEqual((n.events, n.errors), ([], []))
+
+    def test_eur_movements_not_unclassified(self):
+        n = normalize([tx("2024-06-01T12:00", TxType.DEPOSIT, received_amount=D(100),
+                          received_asset="EUR")])
+        self.assertEqual(n.unmatched, [])
+
+    def test_stablecoins_are_crypto(self):
+        n = normalize([tx("2024-06-01T12:00", TxType.TRADE, sent_amount=D(100), sent_asset="GBP",
+                          received_amount=D(100), received_asset="TGBP")])
+        self.assertEqual(n.events[0].asset, "TGBP")
+
+
 if __name__ == "__main__":
     unittest.main()

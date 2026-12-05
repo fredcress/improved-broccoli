@@ -13,6 +13,14 @@ decimal.getcontext().prec = 50
 ZERO = Decimal(0)
 GBP = "GBP"
 
+# Government currencies: not tracked as assets. Trades against them are valued in GBP
+# (directly for GBP, via the export's GBP value otherwise). Stablecoins and tokenised
+# currencies (USDC, TGBP, EURC...) are crypto and are NOT in this list.
+FIAT = frozenset("""
+GBP EUR USD CHF JPY AUD CAD NZD SEK NOK DKK PLN CZK HUF RON BGN ISK TRY ZAR SGD HKD
+CNY INR KRW MXN BRL ARS CLP COP AED SAR ILS THB MYR IDR PHP VND NGN KES UAH
+""".split())
+
 
 class TxType(str, Enum):
     TRADE = "trade"          # swap one asset for another (incl. buy/sell vs GBP)

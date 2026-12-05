@@ -15,7 +15,7 @@ from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
-from ..models import Transaction, TxType
+from ..models import FIAT, Transaction, TxType
 
 # canonical field -> accepted normalised header names
 COLUMNS = {
@@ -55,7 +55,6 @@ GIFT_LABELS = {"gift", "donation"}
 SPEND_LABELS = {"cost", "payment", "spend"}
 IGNORED_LABELS = {"swap"}  # treated as a normal transfer/trade
 
-FIAT = {"GBP"}
 
 
 class KoinlyImportError(ValueError):
