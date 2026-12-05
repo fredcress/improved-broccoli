@@ -184,14 +184,14 @@ def render(year: int | None) -> bytes:
 
         disp_rows = []
         for d in ys.disposals:
-            rules = "<br>".join(
+            matched_by = "<br>".join(
                 e(f"{m.rule} {m.qty}" + (f" (acq {m.acquired_on})" if m.acquired_on else ""))
                 for m in d.matches)
             disp_rows.append(
                 f"<tr><td>{d.day}</td><td>{e(d.asset)}</td><td class='n'>{e(str(d.qty))}</td>"
                 f"<td class='n'>{e(money(d.proceeds))}</td>"
                 f"<td class='n'>{e(money(d.cost + d.fees))}</td>{gl(d.gain)}"
-                f"<td class='muted'><code>{rules}</code></td></tr>")
+                f"<td class='muted'><code>{matched_by}</code></td></tr>")
         out.append(f"""<section><div class="tabs">{tabs}</div>
 <h2>Tax year {e(ys.label)} <span class="muted">(6 Apr {y} &ndash; 5 Apr {y + 1})</span></h2>
 <div class="stats">{cards}</div></section>
