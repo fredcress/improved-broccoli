@@ -49,7 +49,8 @@ on every push to `main`, after the tests pass.
 3. Open `http://<truenas-ip>:8765`, upload your Koinly CSV.
 
 Keep it on your LAN or behind a VPN (Tailscale etc.). Set `CRYPTOP_PASSWORD` to
-require a password.
+require a password (login page, stays logged in for 30 days; changing the password
+logs everyone out).
 
 ## Koinly export
 
@@ -75,5 +76,5 @@ src/cryptop/
   uk/matching.py        same-day, B&B, Section 104
   uk/taxyear.py         tax years, exempt amounts
   report.py, cli.py     summaries and command line
-  web.py                web UI (standard library http.server)
+  web.py, ui.py         web server and pages (standard library only)
 ```

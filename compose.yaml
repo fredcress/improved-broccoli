@@ -18,7 +18,7 @@ services:
       - "${PORT:-8765}:8080"
     environment:
       TZ: Europe/London
-      # Set CRYPTOP_PASSWORD in .env to require a password (any username)
+      # Set CRYPTOP_PASSWORD in .env to require a password on a login page
       CRYPTOP_PASSWORD: ${CRYPTOP_PASSWORD:-}
     volumes:
       - ${DATA_PATH:-./data}:/data
