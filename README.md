@@ -36,10 +36,11 @@ CRYPTOP_DATA=./data PYTHONPATH=src python3 -m cryptop serve   # http://localhost
 A GitHub Action builds `ghcr.io/fredcress/improved-broccoli:latest` (amd64 + arm64)
 on every push to `main`, after the tests pass.
 
-1. On TrueNAS create a dataset for the data, e.g. `/mnt/tank/apps/cryptop`, owned by
-   the `apps` user (568) - or change `user:` in `compose.yaml` to match.
-2. In Dockge: **+ Compose**, name it `cryptop`, paste `compose.yaml`, set the volume
-   path to your dataset, **Deploy**.
+1. On TrueNAS create a dataset for the data, e.g. `/mnt/tank/improved-broccoli`,
+   writable by the `apps` user (568).
+2. In Dockge: **+ Compose**, name it `cryptop`, paste `compose.yaml`, and in the
+   `.env` box set `DATA_PATH=/mnt/tank/improved-broccoli` (optionally `PORT`,
+   `PUID`, `PGID`, `CRYPTOP_PASSWORD`), then **Deploy**.
 3. Open `http://<truenas-ip>:8765`, upload your Koinly CSV.
 
 Keep it on your LAN or behind a VPN (Tailscale etc.). Set `CRYPTOP_PASSWORD` to

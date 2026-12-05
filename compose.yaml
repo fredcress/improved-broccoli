@@ -3,9 +3,9 @@
 # 1. In Dockge: + Compose, name it "cryptop", paste this file, Deploy.
 # 2. Open http://<truenas-ip>:8765 and upload your Koinly CSV export.
 #
-# Data (uploaded CSVs) lives in the volume below - on TrueNAS point it at a
-# dataset you snapshot, e.g. /mnt/<pool>/apps/cryptop. The dataset must be
-# writable by the user set in `user:` (568 = TrueNAS "apps" user).
+# Data (uploaded CSVs) lives in DATA_PATH - set it in Dockge's .env box to your
+# TrueNAS dataset, e.g.  DATA_PATH=/mnt/tank/improved-broccoli
+# The dataset must be writable by PUID/PGID (568 = TrueNAS "apps" user).
 services:
   cryptop:
     image: ghcr.io/fredcress/improved-broccoli:latest
@@ -13,15 +13,15 @@ services:
     # build: .
     container_name: cryptop
     restart: unless-stopped
-    user: "568:568"
+    user: "${PUID:-568}:${PGID:-568}"
     ports:
-      - "8765:8080"
+      - "${PORT:-8765}:8080"
     environment:
       TZ: Europe/London
-      # Optional: require a password (any username) in the browser
-      # CRYPTOP_PASSWORD: change-me
+      # Set CRYPTOP_PASSWORD in .env to require a password (any username)
+      CRYPTOP_PASSWORD: ${CRYPTOP_PASSWORD:-}
     volumes:
-      - /mnt/tank/apps/cryptop:/data
+      - ${DATA_PATH:-./data}:/data
     read_only: true
     tmpfs:
       - /tmp
