@@ -33,8 +33,11 @@ docker compose run --rm cryptop report /data/koinly.csv --year 2024 -v
 
 ## Koinly export
 
-Export *Transaction history* as CSV with **GBP** as the base currency. Koinly's
-transfer matching and GBP values are used; its gain/cost-basis columns are ignored.
+Export your full transaction list as CSV with **GBP** as the base currency. Both
+Koinly layouts are understood (`From/To Amount` and `Sent/Received Amount`).
+Koinly's transfer matching and GBP values are used (`Net Value`, falling back to
+`Net Worth Amount`); deleted rows are skipped, and rows Koinly flags with missing
+rates, negative balances or missing cost basis are reported as warnings.
 
 ## Tests
 

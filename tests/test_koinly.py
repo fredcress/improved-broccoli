@@ -49,5 +49,68 @@ class KoinlyImport(unittest.TestCase):
         self.assertEqual(r.years[2023].income_total, D(25))
 
 
+# Header row from a real Koinly export (values below are made up).
+FULL_HEADER = ("ID (read-only),Parent ID (read-only),Date (UTC),Type,Tag,From Wallet (read-only),"
+               "From Wallet ID,From Amount,From Currency,To Wallet (read-only),To Wallet ID,"
+               "To Amount,To Currency,Fee Amount,Fee Currency,Net Worth Amount,Net Worth Currency,"
+               "Fee Worth Amount,Fee Worth Currency,Net Value (read-only),Fee Value (read-only),"
+               "Value Currency (read-only),Deleted,From Source (read-only),To Source (read-only),"
+               "Negative Balances (read-only),Missing Rates (read-only),"
+               "Missing Cost Basis (read-only),Synced To Accounting At (UTC read-only),TxSrc,"
+               "TxDest,TxHash,Method Name (read-only),Description")
+
+
+class KoinlyFullExport(unittest.TestCase):
+    def rows(self, *rows):
+        cols = FULL_HEADER.split(",")
+        return "\n".join([FULL_HEADER] + [
+            ",".join(str(r.get(c, "")) for c in cols) for r in rows])
+
+    def test_from_to_columns_and_values(self):
+        text = self.rows(
+            {"ID (read-only)": "a1", "Date (UTC)": "2024-01-11 10:00:00 UTC", "Type": "buy",
+             "From Amount": "4000", "From Currency": "GBP", "To Amount": "0.1",
+             "To Currency": "BTC", "Fee Amount": "10", "Fee Currency": "GBP",
+             "Net Value (read-only)": "4000", "Fee Value (read-only)": "10",
+             "Value Currency (read-only)": "GBP", "Deleted": "false"},
+            {"ID (read-only)": "a2", "Date (UTC)": "2024-06-01 10:00:00 UTC", "Type": "exchange",
+             "From Amount": "0.05", "From Currency": "BTC", "To Amount": "1",
+             "To Currency": "ETH", "Net Value (read-only)": "2600",
+             "Value Currency (read-only)": "GBP", "Deleted": "false",
+             "Missing Rates (read-only)": "true"},
+            {"ID (read-only)": "a3", "Date (UTC)": "2024-07-01 10:00:00 UTC", "Type": "sell",
+             "From Amount": "1", "From Currency": "ETH", "To Amount": "9999",
+             "To Currency": "GBP", "Deleted": "true"},
+        )
+        self.assertTrue(koinly.looks_like_koinly(FULL_HEADER.split(",")))
+        txs, errors, warnings = parse(text)
+        self.assertEqual(errors, [])
+        self.assertEqual(len(txs), 2)  # deleted row skipped
+        buy, swap = txs
+        self.assertEqual((buy.sent_asset, buy.received_asset), ("GBP", "BTC"))
+        self.assertEqual(buy.fee_value_gbp, D(10))
+        self.assertEqual(swap.value_gbp, D(2600))
+        self.assertIn("koinly a2", swap.source)
+        self.assertTrue(any("missing rates" in w for w in warnings))
+
+    def test_falls_back_to_net_worth(self):
+        text = self.rows({"Date (UTC)": "2024-06-01 10:00:00 UTC", "Type": "exchange",
+                          "From Amount": "1", "From Currency": "ETH", "To Amount": "0.05",
+                          "To Currency": "BTC", "Net Worth Amount": "2500",
+                          "Net Worth Currency": "GBP"})
+        txs, errors, _ = parse(text)
+        self.assertEqual(errors, [])
+        self.assertEqual(txs[0].value_gbp, D(2500))
+
+    def test_non_gbp_value_is_error(self):
+        text = self.rows({"Date (UTC)": "2024-06-01 10:00:00 UTC", "Type": "exchange",
+                          "From Amount": "1", "From Currency": "ETH", "To Amount": "0.05",
+                          "To Currency": "BTC", "Net Value (read-only)": "3000",
+                          "Value Currency (read-only)": "USD"})
+        _, errors, _ = parse(text)
+        self.assertEqual(len(errors), 1)
+        self.assertIn("not GBP", errors[0])
+
+
 if __name__ == "__main__":
     unittest.main()
