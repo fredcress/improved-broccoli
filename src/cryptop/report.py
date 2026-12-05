@@ -1,0 +1,122 @@
+"""Build per-tax-year UK CGT summaries from matched disposals."""
+from __future__ import annotations
+
+import csv
+from collections import defaultdict
+from dataclasses import dataclass, field
+from decimal import ROUND_HALF_UP, Decimal
+from pathlib import Path
+
+from .importers import generic, koinly
+from .models import ZERO, Disposal, IncomeEvent, Pool, Transaction
+from .normalize import normalize
+from .uk import taxyear
+from .uk.matching import match_all
+
+
+@dataclass
+class YearSummary:
+    year: int
+    disposals: list[Disposal] = field(default_factory=list)
+    income: list[IncomeEvent] = field(default_factory=list)
+
+    @property
+    def label(self) -> str:
+        return taxyear.label(self.year)
+
+    @property
+    def proceeds(self) -> Decimal:
+        return sum((d.proceeds for d in self.disposals), ZERO)
+
+    @property
+    def costs(self) -> Decimal:
+        return sum((d.cost + d.fees for d in self.disposals), ZERO)
+
+    @property
+    def gains(self) -> Decimal:
+        return sum((d.gain for d in self.disposals if d.gain > 0), ZERO)
+
+    @property
+    def losses(self) -> Decimal:
+        return sum((-d.gain for d in self.disposals if d.gain < 0), ZERO)
+
+    @property
+    def net(self) -> Decimal:
+        return self.gains - self.losses
+
+    @property
+    def exempt_amount(self) -> Decimal | None:
+        return taxyear.ANNUAL_EXEMPT_AMOUNT.get(self.year)
+
+    @property
+    def income_total(self) -> Decimal:
+        return sum((i.gbp for i in self.income), ZERO)
+
+    def net_split_2024(self) -> tuple[Decimal, Decimal] | None:
+        """For 2024/25: net gain before and from 30 Oct 2024 (SA108 asks for both)."""
+        if self.year != 2024:
+            return None
+        before = sum((d.gain for d in self.disposals if d.day < taxyear.RATE_CHANGE_2024), ZERO)
+        after = sum((d.gain for d in self.disposals if d.day >= taxyear.RATE_CHANGE_2024), ZERO)
+        return before, after
+
+
+@dataclass
+class Report:
+    years: dict[int, YearSummary]
+    pools: dict[str, Pool]
+    warnings: list[str]
+    errors: list[str]
+
+
+def load(paths: list[str | Path]) -> tuple[list[Transaction], list[str], list[str]]:
+    """Read CSVs, auto-detecting Koinly exports vs cryptop's generic format."""
+    txs, errors, warnings = [], [], []
+    for p in paths:
+        p = Path(p)
+        with p.open(newline="", encoding="utf-8-sig") as f:
+            head = f.read(4096)
+        if koinly.looks_like_koinly(head.replace("\n", ",").split(",")):
+            t, e, w = koinly.read_csv(p)
+            warnings += w
+        else:
+            t, e = generic.read_csv(p)
+        txs += t
+        errors += e
+    return txs, errors, warnings
+
+
+def build(txs: list[Transaction]) -> Report:
+    norm = normalize(txs)
+    results = match_all(norm.events)
+    years: dict[int, YearSummary] = defaultdict(lambda: YearSummary(0))
+    warnings = list(norm.warnings)
+    for r in results.values():
+        warnings += r.warnings
+        for d in r.disposals:
+            y = taxyear.tax_year(d.day)
+            years.setdefault(y, YearSummary(y)).disposals.append(d)
+    for inc in norm.income:
+        y = taxyear.tax_year(inc.day)
+        years.setdefault(y, YearSummary(y)).income.append(inc)
+    for ys in years.values():
+        ys.disposals.sort(key=lambda d: (d.day, d.asset))
+    pools = {a: r.pool for a, r in results.items() if r.pool and r.pool.qty > 0}
+    return Report(dict(sorted(years.items())), pools, warnings, norm.errors)
+
+
+def money(v: Decimal) -> str:
+    return f"£{v.quantize(Decimal('0.01'), ROUND_HALF_UP):,}"
+
+
+def write_disposals_csv(ys: YearSummary, path: str | Path) -> None:
+    with open(path, "w", newline="") as f:
+        w = csv.writer(f)
+        w.writerow(["date", "asset", "quantity", "proceeds_gbp", "fees_gbp", "cost_gbp",
+                    "gain_gbp", "matching"])
+        for d in ys.disposals:
+            rules = "; ".join(
+                f"{m.rule} {m.qty}" + (f" (acq {m.acquired_on})" if m.acquired_on else "")
+                for m in d.matches)
+            w.writerow([d.day.isoformat(), d.asset, d.qty, f"{d.proceeds:.2f}", f"{d.fees:.2f}",
+                        f"{d.cost:.2f}", f"{d.gain:.2f}", rules])

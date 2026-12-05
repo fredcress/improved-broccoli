@@ -1,0 +1,11 @@
+__pycache__/
+*.pyc
+.venv/
+*.egg-info/
+build/
+dist/
+# Your real exports and reports - never commit these
+data/
+*.local.csv
+reports/
+.env

@@ -1,0 +1,10 @@
+# Dockge stack. For now this runs the CLI against CSVs in ./data:
+#   docker compose run --rm cryptop report /data/koinly.csv --csv /data/disposals.csv
+# A web UI service will be added here later.
+services:
+  cryptop:
+    build: .
+    image: cryptop:local
+    volumes:
+      - ./data:/data   # on TrueNAS, point this at a dataset with snapshots
+    network_mode: none # the tax engine needs no network access

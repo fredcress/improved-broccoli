@@ -1,0 +1,55 @@
+# cryptop
+
+Self-hosted crypto tax calculator for **UK Capital Gains Tax**, designed to run on
+TrueNAS / Dockge. Takes a Koinly transaction-history export (or cryptop's own
+generic CSV format) and applies HMRC's matching rules itself.
+
+> Not tax advice. Check results against your own records, and with an adviser for
+> anything unusual.
+
+## What it does
+
+- **UK matching rules** (HMRC Cryptoassets Manual CRYPTO22200+):
+  same-day rule → bed-and-breakfast (30 days after) → Section 104 pool.
+- UK tax years (6 Apr–5 Apr), dated in UK local time (BST-aware).
+- Annual exempt amount per year; 2024/25 gains split either side of 30 Oct 2024 (SA108).
+- Fees: added to cost on GBP buys, deducted from proceeds on disposals; crypto paid as
+  fees (including transfer/network fees) is treated as a disposal.
+- Income (staking, airdrops etc.) reported separately and added to the pool at value.
+- Warns about unmatched deposits/withdrawals, overselling, lost funds.
+
+## Usage
+
+```bash
+PYTHONPATH=src python3 -m cryptop report data/koinly.csv            # all years
+PYTHONPATH=src python3 -m cryptop report data/koinly.csv --year 2024 -v --csv out.csv
+```
+
+Docker / Dockge: put exports in `./data`, then
+
+```bash
+docker compose run --rm cryptop report /data/koinly.csv --year 2024 -v
+```
+
+## Koinly export
+
+Export *Transaction history* as CSV with **GBP** as the base currency. Koinly's
+transfer matching and GBP values are used; its gain/cost-basis columns are ignored.
+
+## Tests
+
+```bash
+PYTHONPATH=src python3 -m unittest discover -s tests
+```
+
+## Layout
+
+```
+src/cryptop/
+  importers/koinly.py   Koinly CSV -> Transactions
+  importers/generic.py  cryptop generic CSV -> Transactions
+  normalize.py          Transactions -> acquisitions / disposals / income
+  uk/matching.py        same-day, B&B, Section 104
+  uk/taxyear.py         tax years, exempt amounts
+  report.py, cli.py     summaries and command line
+```

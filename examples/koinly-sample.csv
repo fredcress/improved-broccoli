@@ -1,0 +1,8 @@
+Koinly transaction history
+Date (UTC),Type,Label,Sending Wallet,Sent Amount,Sent Currency,Sent Cost Basis,Receiving Wallet,Received Amount,Received Currency,Received Cost Basis,Fee Amount,Fee Currency,Gain (GBP),Net Value (GBP),Fee Value (GBP),TxSrc,TxDest,TxHash,Description
+2024-01-10 10:00:00 UTC,fiat_deposit,,,,,,Kraken,5000,GBP,,,,,5000,,,,,
+2024-01-11 10:00:00 UTC,buy,,Kraken,4000,GBP,,Kraken,0.1,BTC,,10,GBP,,4000,10,,,,
+2024-02-01 10:00:00 UTC,transfer,,Kraken,0.1,BTC,,Ledger BTC,0.0999,BTC,,0.0001,BTC,,4200,4.2,,,abc,
+2024-03-01 10:00:00 UTC,crypto_deposit,staking,,,,,Ledger ETH,0.01,ETH,,,,,25,,,,,
+2024-06-01 10:00:00 UTC,sell,,Ledger BTC,0.05,BTC,,Kraken,2600,GBP,,,,,2600,,,,,
+2024-06-02 10:00:00 UTC,crypto_withdrawal,lost,Ledger ETH,0.01,ETH,,,,,,,,,25,,,,,
