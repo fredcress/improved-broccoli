@@ -100,7 +100,7 @@ def _gbp_value(amount: str | None, currency: str | None, where: str, what: str) 
     a = _dec(amount, where)
     if a is None:
         return None
-    cur = (currency or "").strip().upper()
+    cur = _asset(currency) or ""  # "GBP;12" -> "GBP"
     if cur and cur != "GBP":
         raise KoinlyImportError(f"{where}: {what} is in {cur}, not GBP - set Koinly's "
                                 "base currency to GBP and re-export")
@@ -265,9 +265,15 @@ def _skip_preamble(f) -> list[str]:
     return lines
 
 
+def sniff_delimiter(header_line: str) -> str:
+    """Koinly exports are comma-separated, but copies via spreadsheets may use tabs/semicolons."""
+    return max([",", "\t", ";"], key=header_line.count)
+
+
 def read_csv(path: str | Path):
     path = Path(path)
     with path.open(newline="", encoding="utf-8-sig") as f:
         lines = _skip_preamble(f)
-    reader = csv.DictReader(lines)
+    delim = sniff_delimiter(lines[0]) if lines else ","
+    reader = csv.DictReader(lines, delimiter=delim)
     return read_rows(reader, reader.fieldnames or [], path.name)

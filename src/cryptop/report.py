@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import csv
+import re
 from collections import defaultdict
 from dataclasses import dataclass, field
 from decimal import ROUND_HALF_UP, Decimal
@@ -74,13 +75,28 @@ def load(paths: list[str | Path]) -> tuple[list[Transaction], list[str], list[st
     txs, errors, warnings = [], [], []
     for p in paths:
         p = Path(p)
-        with p.open(newline="", encoding="utf-8-sig") as f:
-            head = f.read(4096)
-        if koinly.looks_like_koinly(head.replace("\n", ",").split(",")):
-            t, e, w = koinly.read_csv(p)
-            warnings += w
-        else:
-            t, e = generic.read_csv(p)
+        with p.open("rb") as f:
+            magic = f.read(4)
+        if magic.startswith(b"PK"):
+            errors.append(f"{p.name}: this is an Excel/zip file - export or save it as CSV")
+            continue
+        try:
+            with p.open(newline="", encoding="utf-8-sig") as f:
+                head = f.read(8192)
+            words = re.split(r"[,\t;\r\n]", head)
+            if koinly.looks_like_koinly(words):
+                t, e, w = koinly.read_csv(p)
+                warnings += w
+            else:
+                t, e = generic.read_csv(p)
+        except UnicodeDecodeError:
+            errors.append(f"{p.name}: not a UTF-8 text file - export it as CSV")
+            continue
+        except ValueError as exc:  # missing columns etc.
+            errors.append(f"{p.name}: {exc}")
+            continue
+        if not t and not e:
+            warnings.append(f"{p.name}: no taxable rows found")
         txs += t
         errors += e
     return txs, errors, warnings

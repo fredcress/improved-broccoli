@@ -112,5 +112,77 @@ class KoinlyFullExport(unittest.TestCase):
         self.assertIn("not GBP", errors[0])
 
 
+class KoinlyCurrencyIds(unittest.TestCase):
+    """Real exports suffix currencies with Koinly ids ("GBP;12") and may be tab-separated."""
+
+    HEADER = FULL_HEADER.split(",")
+
+    def make(self, delim, rows):
+        lines = [delim.join(self.HEADER)]
+        for r in rows:
+            lines.append(delim.join(r.get(c, "") for c in self.HEADER))
+        return "\n".join(lines) + "\n"
+
+    ROWS = [
+        {"ID (read-only)": "x1", "Date (UTC)": "2020-08-03 16:18:04", "Type": "trade",
+         "From Wallet (read-only)": "Crypto.com;crypto_com", "From Amount": "100",
+         "From Currency": "GBP;12", "To Wallet (read-only)": "Crypto.com;crypto_com",
+         "To Amount": "1000", "To Currency": "CRO;3219", "Fee Amount": "0",
+         "Net Worth Amount": "100", "Net Worth Currency": "GBP;12",
+         "Net Value (read-only)": "100", "Fee Value (read-only)": "0",
+         "Value Currency (read-only)": "GBP;12", "Deleted": "false"},
+        {"ID (read-only)": "x2", "Date (UTC)": "2020-08-03 17:27:01", "Type": "deposit",
+         "To Amount": "50", "To Currency": "CRO;3219", "Fee Amount": "0",
+         "Net Worth Amount": "10", "Net Worth Currency": "USD;10",
+         "Net Value (read-only)": "7.5", "Value Currency (read-only)": "GBP;12",
+         "Deleted": "false", "Description": "Sign-up Bonus Unlocked"},
+        {"ID (read-only)": "x3", "Date (UTC)": "2020-08-10 00:42:08", "Type": "deposit",
+         "Tag": "reward", "To Amount": "10", "To Currency": "CRO;3219", "Fee Amount": "0",
+         "Net Value (read-only)": "1.5", "Value Currency (read-only)": "GBP;12",
+         "Deleted": "false", "Description": "Crypto Earn"},
+        {"ID (read-only)": "x4", "Date (UTC)": "2020-09-01 12:00:00", "Type": "trade",
+         "From Amount": "500", "From Currency": "CRO;3219", "To Amount": "80",
+         "To Currency": "GBP;12", "Fee Amount": "0",
+         "Net Value (read-only)": "80", "Value Currency (read-only)": "GBP;12",
+         "Deleted": "false"},
+    ]
+
+    def check(self, delim):
+        import tempfile, os
+        from cryptop.report import load
+        with tempfile.TemporaryDirectory() as d:
+            p = os.path.join(d, "export.csv")
+            with open(p, "w", newline="") as f:
+                f.write(self.make(delim, self.ROWS))
+            txs, errors, warnings = load([p])
+        self.assertEqual(errors, [])
+        self.assertEqual([t.type for t in txs],
+                         [TxType.TRADE, TxType.DEPOSIT, TxType.INCOME, TxType.TRADE])
+        self.assertEqual(txs[0].sent_asset, "GBP")
+        self.assertEqual(txs[0].received_asset, "CRO")
+        self.assertEqual(txs[2].value_gbp, D("1.5"))
+        r = build(txs)
+        [sale] = r.years[2020].disposals
+        # pool: 1000 CRO @ £100 + 10 CRO income @ £1.50 -> 1010 CRO @ £101.50
+        self.assertEqual(sale.cost.quantize(D("0.0001")), (D("101.5") * 500 / 1010).quantize(D("0.0001")))
+        self.assertTrue(any("deposit" in w for w in r.warnings))
+
+    def test_comma(self):
+        self.check(",")
+
+    def test_tab(self):
+        self.check("\t")
+
+    def test_xlsx_rejected(self):
+        import tempfile, os
+        from cryptop.report import load
+        with tempfile.TemporaryDirectory() as d:
+            p = os.path.join(d, "export.csv")
+            with open(p, "wb") as f:
+                f.write(b"PK\x03\x04junk")
+            _, errors, _ = load([p])
+        self.assertIn("Excel", errors[0])
+
+
 if __name__ == "__main__":
     unittest.main()
