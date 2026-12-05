@@ -85,6 +85,8 @@ th,td{text-align:left;padding:6px 10px;border-bottom:1px solid var(--line);verti
 th{color:var(--muted);font-weight:600}
 td.n,th.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
 .gain{color:var(--gain)} .loss{color:var(--loss)}
+tr.muted td{color:var(--muted)}
+a{color:var(--accent)}
 .tabs{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:16px}
 .tabs a{padding:6px 12px;border:1px solid var(--line);border-radius:999px;text-decoration:none;color:var(--fg);background:var(--card)}
 .tabs a.on{background:var(--accent);border-color:var(--accent);color:var(--bg)}
@@ -211,14 +213,18 @@ href="/disposals.csv?year={y}">download CSV</a></h2>
 <table><tr><th>Date</th><th>Asset</th><th class='n'>Quantity</th><th class='n'>Value</th>
 <th>Label</th></tr>{inc}</table></section>""")
 
-    if r.pools:
+    if r.pools or r.assets:
         pools = "".join(
-            f"<tr><td>{e(a)}</td><td class='n'>{e(str(p.qty))}</td>"
+            f"<tr><td><a href='/asset?name={quote(a)}'>{e(a)}</a></td>"
+            f"<td class='n'>{e(str(p.qty))}</td>"
             f"<td class='n'>{e(money(p.cost))}</td></tr>"
             for a, p in sorted(r.pools.items()))
+        links = " ".join(f"<a href='/asset?name={quote(a)}'>{e(a)}</a>" for a in r.assets)
         out.append(f"""<section><h2>Section 104 pools (current holdings)</h2>
 <table><tr><th>Asset</th><th class='n'>Quantity</th><th class='n'>Pooled cost</th></tr>
-{pools}</table></section>""")
+{pools}</table>
+<p class="muted" style="margin-top:12px">Ledger with running balance (find where a coin goes
+negative): {links}</p></section>""")
 
     if rules:
         rr = "".join(
@@ -264,6 +270,35 @@ automatically as transfers between your own wallets.</p>
                    + "</ul></section>")
 
     return page("".join(out))
+
+
+def render_asset(asset: str) -> bytes:
+    _, r, _, _, _ = compute()
+    lines = rpt.ledger(r, asset)
+    rows = []
+    first_negative = True
+    for ln in lines:
+        ignored = ln.kind.startswith("ignored")
+        neg = ln.balance < 0 and not ignored
+        anchor = ""
+        if neg and first_negative:
+            anchor, first_negative = " id='first-negative'", False
+        rows.append(
+            f"<tr{anchor} class='{'muted' if ignored else ''}'><td>{ln.day}</td><td>{e(ln.kind)}</td>"
+            f"<td class='n {'gain' if ln.qty > 0 else 'loss'}'>{e(str(ln.qty))}</td>"
+            f"<td class='n'>{e(money(ln.gbp)) if ln.gbp is not None else ''}</td>"
+            f"<td class='n {'loss' if neg else ''}'>{e(str(ln.balance))}</td>"
+            f"<td>{e(ln.note)}</td><td class='muted'><code>{e(ln.source)}</code></td></tr>")
+    jump = ("<p><a href='#first-negative'>Jump to where the balance first goes negative</a></p>"
+            if not first_negative else "<p class='muted'>Balance never goes negative.</p>")
+    return page(f"""<section><p><a href="/">&larr; Back</a></p>
+<h2>{e(asset)} ledger ({len(lines):,} lines)</h2>
+<p class="muted">Every acquisition and disposal of {e(asset)} that cryptop used, plus ignored
+(unclassified) deposits/withdrawals in grey, which do not change the balance. Pairs matched as
+own-wallet transfers are not shown. A negative balance means more was disposed of than
+cryptop knows you acquired.</p>{jump}
+<table><tr><th>Date</th><th>Kind</th><th class='n'>Quantity</th><th class='n'>GBP</th>
+<th class='n'>Balance</th><th>Note</th><th>Row</th></tr>{''.join(rows)}</table></section>""")
 
 
 def rule_form(direction: str, description: str) -> str:
@@ -363,6 +398,8 @@ class Handler(BaseHTTPRequestHandler):
         year = int(q["year"][0]) if q.get("year", [""])[0].isdigit() else None
         if url.path == "/":
             return self._send(render(year))
+        if url.path == "/asset" and q.get("name"):
+            return self._send(render_asset(q["name"][0].upper()))
         if url.path == "/disposals.csv" and year:
             return self._send(disposals_csv(year), "text/csv; charset=utf-8", extra={
                 "Content-Disposition":

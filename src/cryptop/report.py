@@ -9,7 +9,7 @@ from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
 
 from .importers import generic, koinly
-from .models import ZERO, Disposal, IncomeEvent, Pool, Transaction
+from .models import ZERO, Disposal, EventKind, IncomeEvent, Pool, TaxEvent, Transaction
 from .normalize import normalize
 from .rules import clean_description
 from .uk import taxyear
@@ -86,6 +86,47 @@ class Report:
     movements: list[MovementGroup] = field(default_factory=list)
     paired: int = 0
     rule_hits: dict[int, int] = field(default_factory=dict)
+    events: list[TaxEvent] = field(default_factory=list)
+    unmatched: list[Transaction] = field(default_factory=list)
+
+    @property
+    def assets(self) -> list[str]:
+        return sorted({ev.asset for ev in self.events}
+                      | {t.received_asset or t.sent_asset for t in self.unmatched})
+
+
+@dataclass
+class LedgerLine:
+    day: object
+    kind: str          # acquisition / disposal / ignored deposit / ignored withdrawal
+    qty: Decimal
+    gbp: Decimal | None
+    note: str
+    source: str
+    balance: Decimal   # running pool quantity (ignored movements do not change it)
+
+
+def ledger(report: "Report", asset: str) -> list[LedgerLine]:
+    """Chronological movements of one asset with running balance, to locate gaps."""
+    items = []
+    for ev in report.events:
+        if ev.asset == asset:
+            acq = ev.kind is EventKind.ACQUISITION
+            items.append((ev.day, 0 if acq else 1, ev.kind.value,
+                          ev.qty if acq else -ev.qty, ev.gbp, ev.note, ev.source))
+    for t in report.unmatched:
+        if (t.received_asset or t.sent_asset) == asset:
+            dep = t.type.value == "deposit"
+            items.append((taxyear.uk_date(t.timestamp), 2, f"ignored {t.type.value}",
+                          t.received_amount if dep else -(t.sent_amount or ZERO),
+                          t.value_gbp, t.description, t.source))
+    items.sort(key=lambda x: (x[0], x[1]))
+    out, bal = [], ZERO
+    for day, _, kind, qty, gbp, note, src in items:
+        if not kind.startswith("ignored"):
+            bal += qty
+        out.append(LedgerLine(day, kind, qty, gbp, note, src, bal))
+    return out
 
 
 def group_movements(txs: list[Transaction]) -> list[MovementGroup]:
@@ -156,7 +197,8 @@ def build(txs: list[Transaction], rules=None) -> Report:
         ys.disposals.sort(key=lambda d: (d.day, d.asset))
     pools = {a: r.pool for a, r in results.items() if r.pool and r.pool.qty > 0}
     return Report(dict(sorted(years.items())), pools, warnings, norm.errors,
-                  group_movements(norm.unmatched), norm.paired, norm.rule_hits)
+                  group_movements(norm.unmatched), norm.paired, norm.rule_hits,
+                  norm.events, norm.unmatched)
 
 
 def money(v: Decimal) -> str:
