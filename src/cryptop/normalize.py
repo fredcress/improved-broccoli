@@ -34,6 +34,7 @@ class Normalized:
     errors: list[str] = field(default_factory=list)
     unmatched: list[Transaction] = field(default_factory=list)  # ignored deposits/withdrawals
     paired: int = 0  # withdrawal+deposit pairs turned into transfers
+    rule_hits: dict[int, int] = field(default_factory=dict)  # rows reclassified per rule
 
 
 def _is_gbp(asset: str | None) -> bool:
@@ -186,9 +187,13 @@ def pair_transfers(txs: list[Transaction]) -> tuple[list[Transaction], int]:
     return out, len(merged)
 
 
-def normalize(txs: list[Transaction]) -> Normalized:
+def normalize(txs: list[Transaction], rules=None) -> Normalized:
+    """rules: list of cryptop.rules.Rule, applied to deposits/withdrawals left after pairing."""
     out = Normalized()
     txs, out.paired = pair_transfers(txs)
+    if rules:
+        from .rules import apply as apply_rules
+        txs, out.rule_hits = apply_rules(txs, rules)
     for tx in sorted(txs, key=lambda t: t.timestamp):
         try:
             normalize_tx(tx, out)

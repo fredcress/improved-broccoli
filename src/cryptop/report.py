@@ -11,6 +11,7 @@ from pathlib import Path
 from .importers import generic, koinly
 from .models import ZERO, Disposal, IncomeEvent, Pool, Transaction
 from .normalize import normalize
+from .rules import clean_description
 from .uk import taxyear
 from .uk.matching import match_all
 
@@ -84,9 +85,7 @@ class Report:
     errors: list[str]
     movements: list[MovementGroup] = field(default_factory=list)
     paired: int = 0
-
-
-_NOISE = re.compile(r"0x[0-9a-fA-F]{6,}|\b[0-9A-Za-z]{25,}\b|\d[\d.,]*")
+    rule_hits: dict[int, int] = field(default_factory=dict)
 
 
 def group_movements(txs: list[Transaction]) -> list[MovementGroup]:
@@ -94,7 +93,7 @@ def group_movements(txs: list[Transaction]) -> list[MovementGroup]:
     for t in txs:
         asset = t.received_asset or t.sent_asset or "?"
         qty = t.received_amount or t.sent_amount or ZERO
-        desc = " ".join(_NOISE.sub("#", t.description or t.label or "").split()) or "(no description)"
+        desc = clean_description(t)
         key = (t.type.value, asset, desc.lower())
         g = groups.setdefault(key, MovementGroup(t.type.value, asset, desc))
         g.count += 1
@@ -140,8 +139,8 @@ def load(paths: list[str | Path]) -> tuple[list[Transaction], list[str], list[st
     return txs, errors, warnings
 
 
-def build(txs: list[Transaction]) -> Report:
-    norm = normalize(txs)
+def build(txs: list[Transaction], rules=None) -> Report:
+    norm = normalize(txs, rules)
     results = match_all(norm.events)
     years: dict[int, YearSummary] = defaultdict(lambda: YearSummary(0))
     warnings = list(norm.warnings)
@@ -157,7 +156,7 @@ def build(txs: list[Transaction]) -> Report:
         ys.disposals.sort(key=lambda d: (d.day, d.asset))
     pools = {a: r.pool for a, r in results.items() if r.pool and r.pool.qty > 0}
     return Report(dict(sorted(years.items())), pools, warnings, norm.errors,
-                  group_movements(norm.unmatched), norm.paired)
+                  group_movements(norm.unmatched), norm.paired, norm.rule_hits)
 
 
 def money(v: Decimal) -> str:

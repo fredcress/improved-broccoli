@@ -16,7 +16,12 @@ generic CSV format) and applies HMRC's matching rules itself.
 - Fees: added to cost on GBP buys, deducted from proceeds on disposals; crypto paid as
   fees (including transfer/network fees) is treated as a disposal.
 - Income (staking, airdrops etc.) reported separately and added to the pool at value.
-- Warns about unmatched deposits/withdrawals, overselling, lost funds.
+- Pairs withdrawal + deposit rows Koinly didn't link into transfers between your own wallets.
+- Groups the remaining unlabelled deposits/withdrawals by description; pick a treatment per
+  group in the web UI (income, gift/bonus at market value, zero cost, transfer, spend, gift).
+  Rules are stored in `<data>/rules.json`. Starting rules: card cashback = gift/bonus,
+  Crypto Earn = income.
+- Warns about overselling, lost funds and rows Koinly itself flags.
 
 ## Usage
 

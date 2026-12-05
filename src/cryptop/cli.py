@@ -11,7 +11,12 @@ from .uk import taxyear
 
 def cmd_report(args) -> int:
     txs, errors, warnings = rpt.load(args.files)
-    r = rpt.build(txs)
+    rule_list = []
+    if args.rules:
+        from pathlib import Path
+        from . import rules as rules_mod
+        rule_list = rules_mod.load(Path(args.rules))
+    r = rpt.build(txs, rule_list)
     errors += r.errors
     warnings += r.warnings
 
@@ -82,6 +87,8 @@ def main(argv=None) -> int:
     rp.add_argument("files", nargs="+")
     rp.add_argument("--year", type=int, help="tax year start, e.g. 2024 for 2024/25")
     rp.add_argument("--csv", help="write disposals to this CSV")
+    rp.add_argument("--rules", help="rules.json for unlabelled deposits/withdrawals "
+                    "(created with defaults if missing)")
     rp.add_argument("-v", "--verbose", action="store_true", help="list every disposal")
     rp.set_defaults(func=cmd_report)
     sp = sub.add_parser("serve", help="run the web UI")

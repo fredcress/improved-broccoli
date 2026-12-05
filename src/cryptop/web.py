@@ -23,6 +23,7 @@ from urllib.parse import parse_qs, quote, urlparse
 
 from . import __version__
 from . import report as rpt
+from . import rules as rules_mod
 from .report import money
 from .uk import taxyear
 
@@ -46,11 +47,24 @@ def import_files() -> list[Path]:
     return sorted(p for p in imports_dir().glob("*.csv") if p.is_file())
 
 
+def rules_path() -> Path:
+    return data_dir() / "rules.json"
+
+
+def load_rules() -> list:
+    return rules_mod.load(rules_path())
+
+
 def compute():
     files = import_files()
     txs, errors, warnings = rpt.load(files)
-    r = rpt.build(txs)
-    return files, r, errors + r.errors, warnings + r.warnings
+    try:
+        rules = load_rules()
+    except (ValueError, KeyError) as exc:
+        rules = []
+        errors = errors + [f"rules.json is invalid and was ignored: {exc}"]
+    r = rpt.build(txs, rules)
+    return files, r, errors + r.errors, warnings + r.warnings, rules
 
 
 CSS = """
@@ -79,7 +93,7 @@ td.n,th.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
 .stat b{display:block;font-size:20px;font-variant-numeric:tabular-nums}
 .stat small{color:var(--muted)}
 form.inline{display:inline}
-button,input[type=file]{font:inherit}
+button,input[type=file],select{font:inherit}
 button{padding:6px 14px;border-radius:6px;border:1px solid var(--accent);background:var(--accent);color:var(--bg);cursor:pointer}
 button.ghost{background:transparent;color:var(--loss);border-color:var(--line)}
 ul.msgs{margin:0;padding-left:20px;font-size:13.5px}
@@ -121,7 +135,7 @@ def render(year: int | None) -> bytes:
     problem = storage_problem()
     if problem:
         return page(f"<section class='err'><h2>Storage problem</h2><p>{e(problem)}</p></section>")
-    files, r, errors, warnings = compute()
+    files, r, errors, warnings, rules = compute()
     out = []
 
     rows = "".join(
@@ -206,12 +220,29 @@ href="/disposals.csv?year={y}">download CSV</a></h2>
 <table><tr><th>Asset</th><th class='n'>Quantity</th><th class='n'>Pooled cost</th></tr>
 {pools}</table></section>""")
 
+    if rules:
+        rr = "".join(
+            f"<tr><td>{e(rule.direction)}</td><td><code>{e(rule.match)}</code></td>"
+            f"<td>{e(rules_mod.ACTIONS[rule.direction][rule.action])}</td>"
+            f"<td class='n'>{r.rule_hits.get(i, 0):,}</td>"
+            f"<td><form class='inline' method='post' action='/rules/delete'>"
+            f"<input type='hidden' name='index' value='{i}'>"
+            f"<button class='ghost'>Remove</button></form></td></tr>"
+            for i, rule in enumerate(rules))
+        out.append(f"""<section><h2>Classification rules</h2>
+<p class="muted">Applied to deposits/withdrawals that Koinly left unlabelled and that were not
+matched as transfers. A rule matches when the description contains the text (any coin).
+Rows already tagged in Koinly (e.g. <code>reward</code>) are not affected.</p>
+<table><tr><th>Applies to</th><th>Description contains</th><th>Treated as</th>
+<th class='n'>Rows</th><th></th></tr>{rr}</table></section>""")
+
     if r.movements:
         mv = "".join(
             f"<tr><td>{e(g.type)}</td><td>{e(g.asset)}</td><td>{e(g.description)}</td>"
             f"<td class='n'>{g.count:,}</td><td class='n'>{e(str(g.qty.normalize()))}</td>"
             f"<td class='n'>{e(money(g.gbp))}</td><td>{g.first} &ndash; {g.last}</td>"
-            f"<td class='muted'><code>{e(', '.join(g.rows))}</code></td></tr>"
+            f"<td class='muted'><code>{e(', '.join(g.rows))}</code></td>"
+            f"<td>{rule_form(g.type, g.description)}</td></tr>"
             for g in r.movements)
         n = sum(g.count for g in r.movements)
         out.append(f"""<section class='warn'><h2>Unclassified deposits &amp; withdrawals
@@ -222,7 +253,8 @@ coins have no cost, so selling them later counts in full as gain (overstates tax
 elsewhere, that disposal is missing. {r.paired:,} withdrawal/deposit pairs were matched
 automatically as transfers between your own wallets.</p>
 <table><tr><th>Type</th><th>Asset</th><th>Description</th><th class='n'>Rows</th>
-<th class='n'>Quantity</th><th class='n'>Value</th><th>Dates</th><th>Example rows</th></tr>
+<th class='n'>Quantity</th><th class='n'>Value</th><th>Dates</th><th>Example rows</th>
+<th>Treat as</th></tr>
 {mv}</table></section>""")
 
     if warnings:
@@ -234,8 +266,19 @@ automatically as transfers between your own wallets.</p>
     return page("".join(out))
 
 
+def rule_form(direction: str, description: str) -> str:
+    if direction not in rules_mod.ACTIONS or description == "(no description)":
+        return "<span class='muted'>no description to match</span>"
+    opts = "".join(f"<option value='{k}'>{e(v.split(' - ')[0])}</option>"
+                   for k, v in rules_mod.ACTIONS[direction].items())
+    return (f"<form class='inline' method='post' action='/rules'>"
+            f"<input type='hidden' name='direction' value='{e(direction)}'>"
+            f"<input type='hidden' name='match' value='{e(description)}'>"
+            f"<select name='action'>{opts}</select> <button>Apply</button></form>")
+
+
 def disposals_csv(year: int) -> bytes:
-    _, r, _, _ = compute()
+    _, r, _, _, _ = compute()
     ys = r.years.get(year)
     buf = io.StringIO()
     w = csv.writer(buf)
@@ -346,6 +389,26 @@ class Handler(BaseHTTPRequestHandler):
             if not saved:
                 return self._send(page("<section><h2>Nothing uploaded</h2><p>Only .csv files "
                                        "are accepted. <a href='/'>Back</a></p></section>"), status=400)
+            return self._redirect("/")
+        if url.path == "/rules":
+            form = {k: v[0] for k, v in parse_qs(body.decode("utf-8", "replace")).items()}
+            try:
+                rule = rules_mod.validate(form.get("direction", ""), form.get("match", ""),
+                                          form.get("action", ""))
+            except ValueError as exc:
+                return self._send(page(f"<section class='err'><h2>Rule not saved</h2>"
+                                       f"<p>{e(str(exc))}</p><a href='/'>Back</a></section>"), status=400)
+            rules = [x for x in load_rules()
+                     if (x.direction, x.match) != (rule.direction, rule.match)]
+            rules_mod.save(rules_path(), rules + [rule])
+            return self._redirect("/")
+        if url.path == "/rules/delete":
+            form = {k: v[0] for k, v in parse_qs(body.decode("utf-8", "replace")).items()}
+            rules = load_rules()
+            idx = form.get("index", "")
+            if idx.isdigit() and int(idx) < len(rules):
+                del rules[int(idx)]
+                rules_mod.save(rules_path(), rules)
             return self._redirect("/")
         if url.path == "/delete":
             name = parse_qs(url.query).get("name", [""])[0]
