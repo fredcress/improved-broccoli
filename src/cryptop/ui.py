@@ -8,6 +8,7 @@ from decimal import ROUND_HALF_UP, Decimal
 from urllib.parse import quote
 
 from . import __version__
+from . import reconcile as rec
 from . import report as rpt
 from . import rules as rules_mod
 from .uk import taxyear
@@ -106,8 +107,8 @@ font-variant-numeric:tabular-nums}
 .tw{overflow-x:auto}
 table{border-collapse:collapse;width:100%;font-size:13.5px}
 th,td{text-align:left;padding:9px 12px;border-bottom:1px solid var(--line);vertical-align:top}
-thead th{position:sticky;top:56px;background:var(--surface-2);color:var(--muted);font-weight:600;
-font-size:12px;text-transform:uppercase;letter-spacing:.04em;z-index:1}
+thead th{background:var(--surface-2);color:var(--muted);font-weight:600;
+font-size:12px;text-transform:uppercase;letter-spacing:.04em}
 tbody tr:hover td{background:var(--surface-2)}
 tbody tr:last-child td{border-bottom:0}
 td.n,th.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
@@ -199,7 +200,8 @@ document.querySelectorAll('.drop').forEach(function(d){
 """
 
 NAV = [("/", "Overview"), ("/year", "Tax years"), ("/holdings", "Holdings"),
-       ("/review", "Review"), ("/rules", "Rules"), ("/imports", "Imports")]
+       ("/review", "Review"), ("/rules", "Rules"), ("/compare", "Compare"),
+       ("/imports", "Imports")]
 
 
 def layout(title: str, active: str, body: str, review_count: int = 0,
@@ -607,19 +609,110 @@ style="width:100%;font:12.5px/1.5 ui-monospace,Menlo,Consolas,monospace">{e(text
 
 
 def imports_page(c: Ctx) -> bytes:
-    rows = [f"<tr><td>{e(p.name)}</td><td class='n'>{p.stat().st_size / 1024:,.0f} KB</td>"
-            f"<td><form class='inline' method='post' action='/delete?name={quote(p.name)}' "
-            f"onsubmit=\"return confirm('Delete {e(p.name)}?')\">"
-            f"<button class='danger'>Delete</button></form></td></tr>"
-            for p in c.files]
     body = (head("Imports", "Everything is recalculated from these files on every page load.")
             + """<form method="post" action="/upload" enctype="multipart/form-data" class="card">
 <label class="drop"><input type="file" name="file" accept=".csv" multiple>
 <b>Drop CSV files here</b> or click to choose<br>
 <span>Koinly transaction export with GBP as base currency, or cryptop generic CSV.
 A file with the same name replaces the old one.</span></label></form>"""
-            + f"<div class='card flush'>{table([('File', ''), ('Size', 'n'), ('', '')], rows, '', '', 'No files yet.')}</div>")
+            + f"<div class='card flush'>{_files_table(c.files, '/delete')}</div>")
     return c.page("Imports", "/imports", body)
+
+
+def _files_table(files, action: str) -> str:
+    rows = [f"<tr><td>{e(p.name)}</td><td class='n'>{p.stat().st_size / 1024:,.0f} KB</td>"
+            f"<td><form class='inline' method='post' action='{action}?name={quote(p.name)}' "
+            f"onsubmit=\"return confirm('Delete {e(p.name)}?')\">"
+            f"<button class='danger'>Delete</button></form></td></tr>"
+            for p in files]
+    return table([("File", ""), ("Size", "n"), ("", "")], rows, "", "", "No files yet.")
+
+
+def _side(s, attr: str) -> str:
+    return money(getattr(s, attr)) if s is not None else "<span class='muted'>–</span>"
+
+
+def compare_page(c: Ctx, files, recon: dict, errors: list[str], warnings: list[str],
+                 year: int | None, show_all: bool) -> bytes:
+    upload = """<form method="post" action="/compare/upload" enctype="multipart/form-data" class="card">
+<label class="drop"><input type="file" name="file" accept=".csv" multiple>
+<b>Drop Koinly capital gains reports here</b> or click to choose<br>
+<span>In Koinly: Reports &rarr; Capital gains report &rarr; download as CSV, in GBP. Either one
+file covering all years or one file per year, not both.</span></label></form>"""
+    parts = [head("Compare with Koinly", "Koinly's capital gains report lined up against "
+                  "cryptop's, by day and coin.")]
+    parts.append(notices(errors, 50))
+    if warnings:
+        parts.append("<div class='notice'>" + "<br>".join(e(w) for w in warnings) + "</div>")
+    if not recon:
+        parts.append(upload)
+        if files:
+            parts.append(f"<div class='card flush'>{_files_table(files, '/compare/delete')}</div>")
+        return c.page("Compare", "/compare", "".join(parts))
+
+    # summary across years
+    rows = []
+    for y, yc in sorted(recon.items(), reverse=True):
+        n = len(yc.differing)
+        rows.append(f"<tr><td><a href='/compare?y={y}'>{e(yc.label)}</a></td>"
+                    f"<td class='n'>{money(yc.koinly_gain)}</td>"
+                    f"<td class='n'>{money(yc.cryptop_gain)}</td>"
+                    f"<td class='n {signed_cls(yc.diff)}'>{money(yc.diff)}</td>"
+                    f"<td class='n'>{n:,}</td></tr>")
+    parts.append(f"""<div class="card flush"><div class="card-h"><h2>Net gain by tax year</h2>
+<p class="sub">Difference is cryptop minus Koinly. A day is listed as differing when the gain
+differs by £{rec.GAIN_TOLERANCE} or more, or only one side has a disposal.</p></div>{table(
+        [("Tax year", ""), ("Koinly", "n"), ("cryptop", "n"), ("Difference", "n"),
+         ("Differing days", "n")], rows)}</div>""")
+
+    y = year if year in recon else max(recon)
+    yc = recon[y]
+    pills = "".join(f"<a class='{'on' if k == y else ''}' href='/compare?y={k}'>"
+                    f"{e(recon[k].label)}</a>" for k in sorted(recon, reverse=True))
+    parts.append(f"<div class='pills' style='margin:4px 0 18px'>{pills}</div>")
+    parts.append("<div class='kpis'>"
+                 + kpi(f"Koinly net gain {yc.label}", money(yc.koinly_gain))
+                 + kpi(f"cryptop net gain {yc.label}", money(yc.cryptop_gain))
+                 + kpi("Difference", money(yc.diff), "cryptop minus Koinly", signed_cls(yc.diff))
+                 + kpi("Days that differ", f"{len(yc.differing):,}",
+                       f"of {len(yc.lines):,} disposal days")
+                 + "</div>")
+    by_asset = yc.by_asset()
+    if by_asset:
+        arows = [f"<tr><td>{e(a)}</td><td class='n'>{n:,}</td>"
+                 f"<td class='n {signed_cls(d)}'>{money(d)}</td></tr>" for a, n, d in by_asset]
+        parts.append(f"""<div class="card flush"><div class="card-h"><h2>Where the difference is</h2>
+<p class="sub">By coin. Start with the largest.</p></div>{table(
+            [("Coin", ""), ("Days", "n"), ("Gain difference", "n")], arows)}</div>""")
+    lines = yc.lines if show_all else yc.differing
+    drows = []
+    for ln in lines:
+        k, cp = ln.koinly, ln.cryptop
+        drows.append(
+            f"<tr class='{'' if ln.differs else 'dim'}'><td class='d'>{ln.day}</td>"
+            f"<td><a href='/asset?name={quote(ln.asset)}'>{e(ln.asset)}</a></td>"
+            f"<td class='n'>{qty(k.qty) if k else '–'}</td><td class='n'>{qty(cp.qty) if cp else '–'}</td>"
+            f"<td class='n'>{_side(k, 'proceeds')}</td><td class='n'>{_side(cp, 'proceeds')}</td>"
+            f"<td class='n'>{_side(k, 'cost')}</td><td class='n'>{_side(cp, 'cost')}</td>"
+            f"<td class='n'>{_side(k, 'gain')}</td><td class='n'>{_side(cp, 'gain')}</td>"
+            f"<td class='n {signed_cls(ln.gain_diff)}'>{money(ln.gain_diff)}</td>"
+            f"<td><span class='tag{' un' if ln.koinly is None or ln.cryptop is None else ''}'>"
+            f"{e(ln.status)}</span><div class='muted' style='font-size:12.5px'>{e(ln.hint)}</div></td></tr>")
+    toggle = (f"<a class='btn ghost' href='/compare?y={y}'>Only differences</a>" if show_all
+              else f"<a class='btn ghost' href='/compare?y={y}&amp;all=1'>Show all days</a>")
+    parts.append(f"""<div class="card flush"><div class="card-h row" style="justify-content:space-between">
+<div><h2>{'All disposal days' if show_all else 'Days that differ'}</h2><p class="sub">Largest
+difference first. Costs include fees. Koinly may deduct fees from proceeds rather than add them to
+cost, so compare the gain columns first.</p></div>
+<div class="row"><input type="search" placeholder="Filter by coin or date…" data-filter="cmp">{toggle}</div>
+</div>{table([("Date", ""), ("Coin", ""), ("Qty Koinly", "n"), ("Qty cryptop", "n"),
+              ("Proceeds K", "n"), ("Proceeds c", "n"), ("Cost K", "n"), ("Cost c", "n"),
+              ("Gain K", "n"), ("Gain c", "n"), ("Difference", "n"), ("", "")],
+             drows, "cmp", "", "No differences this year.")}</div>""")
+    parts.append(f"""<details class="card"><summary><b>Koinly reports</b> · {len(files)} file(s) -
+upload or replace</summary><div style="margin-top:14px">{upload}
+<div class="card flush" style="margin:0">{_files_table(files, '/compare/delete')}</div></div></details>""")
+    return c.page(f"Compare {yc.label}", "/compare", "".join(parts))
 
 
 def message(title: str, text: str, back: str = "/", status_err: bool = True) -> bytes:

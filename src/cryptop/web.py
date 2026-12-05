@@ -23,6 +23,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, quote, urlparse
 
 from . import __version__
+from . import reconcile
 from . import report as rpt
 from . import rules as rules_mod
 from . import ui
@@ -49,6 +50,43 @@ def imports_dir() -> Path:
 
 def import_files() -> list[Path]:
     return sorted(p for p in imports_dir().glob("*.csv") if p.is_file())
+
+
+def koinly_dir() -> Path:
+    """Koinly capital gains reports, kept apart from the transaction imports."""
+    d = data_dir() / "koinly-gains"
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def koinly_files() -> list[Path]:
+    return sorted(p for p in koinly_dir().glob("*.csv") if p.is_file())
+
+
+def compare_page(year: int | None, show_all: bool) -> bytes:
+    c = context()
+    files = koinly_files()
+    rows, errors, warnings = reconcile.load(files)
+    disposals = [d for ys in c.r.years.values() for d in ys.disposals]
+    recon = reconcile.compare(disposals, rows) if rows else {}
+    return ui.compare_page(c, files, recon, errors, warnings, year, show_all)
+
+
+def save_uploads(target: Path, content_type: str, body: bytes) -> int:
+    saved = 0
+    for name, data in parse_uploads(content_type, body):
+        safe = safe_name(name)
+        if safe:
+            (target / safe).write_bytes(data)
+            saved += 1
+    return saved
+
+
+def delete_upload(folder: Path, name: str) -> None:
+    safe = safe_name(name)
+    target = folder / (safe or "")
+    if safe and target.is_file() and target.parent == folder:
+        target.unlink()
 
 
 def rules_path() -> Path:
@@ -272,6 +310,8 @@ class Handler(BaseHTTPRequestHandler):
         }
         if url.path in routes:
             return self._send(routes[url.path]())
+        if url.path == "/compare":
+            return self._send(compare_page(year, q.get("all", [""])[0] == "1"))
         if url.path == "/rules/edit":
             try:
                 text, err = rules_mod.to_json(load_rules()), None
@@ -311,23 +351,20 @@ class Handler(BaseHTTPRequestHandler):
         if not self._storage_gate():
             return
 
-        if url.path == "/upload":
-            saved = 0
-            for name, data in parse_uploads(self.headers.get("Content-Type", ""), body):
-                safe = safe_name(name)
-                if safe:
-                    (imports_dir() / safe).write_bytes(data)
-                    saved += 1
-            if not saved:
+        uploads = {"/upload": (imports_dir, "/imports"),
+                   "/compare/upload": (koinly_dir, "/compare")}
+        deletes = {"/delete": (imports_dir, "/imports"),
+                   "/compare/delete": (koinly_dir, "/compare")}
+        if url.path in uploads:
+            folder, back = uploads[url.path]
+            if not save_uploads(folder(), self.headers.get("Content-Type", ""), body):
                 return self._send(ui.message("Nothing uploaded", "Only .csv files are accepted.",
-                                             "/imports"), status=400)
-            return self._redirect("/imports")
-        if url.path == "/delete":
-            name = parse_qs(url.query).get("name", [""])[0]
-            target = imports_dir() / (safe_name(name) or "")
-            if safe_name(name) and target.is_file() and target.parent == imports_dir():
-                target.unlink()
-            return self._redirect("/imports")
+                                             back), status=400)
+            return self._redirect(back)
+        if url.path in deletes:
+            folder, back = deletes[url.path]
+            delete_upload(folder(), parse_qs(url.query).get("name", [""])[0])
+            return self._redirect(back)
         if url.path == "/rules":
             form = self._form(body)
             try:
