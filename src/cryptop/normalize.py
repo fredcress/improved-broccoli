@@ -11,7 +11,11 @@ Conventions
 """
 from __future__ import annotations
 
+import bisect
+import dataclasses
+from collections import defaultdict
 from dataclasses import dataclass, field
+from datetime import timedelta
 from decimal import Decimal
 
 from .models import GBP, ZERO, EventKind, IncomeEvent, TaxEvent, Transaction, TxType
@@ -28,6 +32,8 @@ class Normalized:
     income: list[IncomeEvent] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
     errors: list[str] = field(default_factory=list)
+    unmatched: list[Transaction] = field(default_factory=list)  # ignored deposits/withdrawals
+    paired: int = 0  # withdrawal+deposit pairs turned into transfers
 
 
 def _is_gbp(asset: str | None) -> bool:
@@ -122,16 +128,67 @@ def normalize_tx(tx: Transaction, out: Normalized) -> None:
     elif tx.type in (TxType.DEPOSIT, TxType.WITHDRAWAL):
         asset = tx.received_asset or tx.sent_asset
         if asset and not _is_gbp(asset):
-            out.warnings.append(
-                f"{tx.source}: unmatched {tx.type.value} of {asset} ignored - "
-                "if it moved between your own wallets mark it 'transfer', "
-                "otherwise classify it (income, gift, spend...)"
-            )
+            out.unmatched.append(tx)
         out.events.extend(_fee_disposal(tx, _fee_value(tx, None)))
+
+
+# A withdrawal and a deposit of the same asset are treated as one transfer between
+# your own wallets when the deposit lands within this window and the amounts agree.
+PAIR_AFTER = timedelta(hours=24)
+PAIR_BEFORE = timedelta(hours=1)    # exchanges sometimes timestamp the deposit first
+PAIR_MIN_RATIO = Decimal("0.95")    # deposit may be smaller by the network fee
+
+
+def pair_transfers(txs: list[Transaction]) -> tuple[list[Transaction], int]:
+    """Merge matching withdrawal/deposit rows into TRANSFER transactions."""
+    deposits: dict[str, list[Transaction]] = defaultdict(list)
+    for t in txs:
+        if t.type is TxType.DEPOSIT and t.received_asset and t.received_amount:
+            deposits[t.received_asset].append(t)
+    for lst in deposits.values():
+        lst.sort(key=lambda t: t.timestamp)
+    times = {a: [t.timestamp for t in lst] for a, lst in deposits.items()}
+
+    used: set[int] = set()
+    merged: dict[int, Transaction] = {}
+    withdrawals = sorted((t for t in txs if t.type is TxType.WITHDRAWAL
+                          and t.sent_asset and t.sent_amount), key=lambda t: t.timestamp)
+    for w in withdrawals:
+        cands = deposits.get(w.sent_asset)
+        if not cands:
+            continue
+        ts = times[w.sent_asset]
+        lo = bisect.bisect_left(ts, w.timestamp - PAIR_BEFORE)
+        hi = bisect.bisect_right(ts, w.timestamp + PAIR_AFTER)
+        best, best_key = None, None
+        for d in cands[lo:hi]:
+            if id(d) in used:
+                continue
+            if not (w.sent_amount * PAIR_MIN_RATIO <= d.received_amount <= w.sent_amount):
+                continue
+            same_hash = bool(w.txhash) and w.txhash == d.txhash
+            key = (not same_hash, abs(d.timestamp - w.timestamp),
+                   w.sent_amount - d.received_amount)
+            if best_key is None or key < best_key:
+                best, best_key = d, key
+        if best is not None:
+            used.add(id(best))
+            merged[id(w)] = dataclasses.replace(
+                w, type=TxType.TRANSFER,
+                received_amount=best.received_amount, received_asset=best.received_asset,
+                source=f"{w.source} + {best.source}")
+
+    out = []
+    for t in txs:
+        if id(t) in used:
+            continue
+        out.append(merged.get(id(t), t))
+    return out, len(merged)
 
 
 def normalize(txs: list[Transaction]) -> Normalized:
     out = Normalized()
+    txs, out.paired = pair_transfers(txs)
     for tx in sorted(txs, key=lambda t: t.timestamp):
         try:
             normalize_tx(tx, out)

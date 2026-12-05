@@ -165,7 +165,8 @@ class KoinlyCurrencyIds(unittest.TestCase):
         [sale] = r.years[2020].disposals
         # pool: 1000 CRO @ £100 + 10 CRO income @ £1.50 -> 1010 CRO @ £101.50
         self.assertEqual(sale.cost.quantize(D("0.0001")), (D("101.5") * 500 / 1010).quantize(D("0.0001")))
-        self.assertTrue(any("deposit" in w for w in r.warnings))
+        self.assertEqual([(g.type, g.asset, g.description) for g in r.movements],
+                         [("deposit", "CRO", "Sign-up Bonus Unlocked")])
 
     def test_comma(self):
         self.check(",")

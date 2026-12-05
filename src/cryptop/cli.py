@@ -51,6 +51,14 @@ def cmd_report(args) -> int:
         for a, p in sorted(r.pools.items()):
             print(f"  {a:<8} {str(p.qty):<24} cost {money(p.cost)}")
 
+    if r.movements:
+        n = sum(g.count for g in r.movements)
+        print(f"\n=== Unclassified deposits/withdrawals: {n} rows in {len(r.movements)} groups "
+              f"({r.paired} pairs auto-matched as transfers) ===")
+        for g in r.movements:
+            print(f"  {g.type:<10} {g.asset:<6} {g.count:>6}x {money(g.gbp):>12}  "
+                  f"{g.first}..{g.last}  {g.description}")
+
     for label, items in (("Warnings", warnings), ("Errors", errors)):
         if items:
             print(f"\n{label} ({len(items)}):", file=sys.stderr)

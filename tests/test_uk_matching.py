@@ -175,5 +175,52 @@ class Normalize(unittest.TestCase):
         self.assertEqual(len(n.errors), 1)
 
 
+class Pairing(unittest.TestCase):
+    def w(self, when, qty, asset="CRO", **kw):
+        return tx(when, TxType.WITHDRAWAL, sent_amount=D(qty), sent_asset=asset, **kw)
+
+    def dep(self, when, qty, asset="CRO", **kw):
+        return tx(when, TxType.DEPOSIT, received_amount=D(qty), received_asset=asset,
+                  value_gbp=D(1), **kw)
+
+    def test_pairs_close_matching_amounts(self):
+        n = normalize([self.w("2024-01-01T10:00", 100), self.dep("2024-01-01T10:05", "99.5")])
+        self.assertEqual((n.paired, n.unmatched), (1, []))
+
+    def test_deposit_slightly_before_withdrawal(self):
+        n = normalize([self.dep("2024-01-01T09:30", 100), self.w("2024-01-01T10:00", 100)])
+        self.assertEqual(n.paired, 1)
+
+    def test_no_pair_if_too_late_wrong_asset_or_amount(self):
+        n = normalize([self.w("2024-01-01T10:00", 100), self.dep("2024-01-03T10:00", 100),
+                       self.dep("2024-01-01T10:01", 100, asset="ETH"),
+                       self.dep("2024-01-01T10:02", 80), self.dep("2024-01-01T10:03", 101)])
+        self.assertEqual(n.paired, 0)
+        self.assertEqual(len(n.unmatched), 5)
+
+    def test_each_deposit_used_once(self):
+        n = normalize([self.w("2024-01-01T10:00", 100), self.w("2024-01-01T10:01", 100),
+                       self.dep("2024-01-01T10:02", 100)])
+        self.assertEqual(n.paired, 1)
+        self.assertEqual(len(n.unmatched), 1)
+
+    def test_withdrawal_fee_still_disposed(self):
+        n = normalize([self.w("2024-01-01T10:00", 100, fee_amount=D(1), fee_asset="CRO",
+                              fee_value_gbp=D("0.1")),
+                       self.dep("2024-01-01T10:05", 100)])
+        [e] = n.events
+        self.assertEqual((e.kind, e.qty, e.gbp), (DISP, D(1), D("0.1")))
+
+    def test_groups(self):
+        from cryptop.report import group_movements
+        g = group_movements([
+            self.dep("2024-01-01T10:00", 5, description="Card Cashback"),
+            self.dep("2024-02-01T10:00", 7, description="Card Cashback"),
+            self.dep("2024-02-01T10:00", 1, description="Withdraw to 0xabcdef1234567890"),
+        ])
+        cash = next(x for x in g if x.description == "Card Cashback")
+        self.assertEqual((cash.count, cash.qty, cash.gbp), (2, D(12), D(2)))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -206,6 +206,25 @@ href="/disposals.csv?year={y}">download CSV</a></h2>
 <table><tr><th>Asset</th><th class='n'>Quantity</th><th class='n'>Pooled cost</th></tr>
 {pools}</table></section>""")
 
+    if r.movements:
+        mv = "".join(
+            f"<tr><td>{e(g.type)}</td><td>{e(g.asset)}</td><td>{e(g.description)}</td>"
+            f"<td class='n'>{g.count:,}</td><td class='n'>{e(str(g.qty.normalize()))}</td>"
+            f"<td class='n'>{e(money(g.gbp))}</td><td>{g.first} &ndash; {g.last}</td>"
+            f"<td class='muted'><code>{e(', '.join(g.rows))}</code></td></tr>"
+            for g in r.movements)
+        n = sum(g.count for g in r.movements)
+        out.append(f"""<section class='warn'><h2>Unclassified deposits &amp; withdrawals
+({n:,} rows in {len(r.movements)} groups)</h2>
+<p class="muted">These are left out of the calculation. An ignored <b>deposit</b> means those
+coins have no cost, so selling them later counts in full as gain (overstates tax). An ignored
+<b>withdrawal</b> keeps the coins in your pool, so if they were really sold, spent or gifted
+elsewhere, that disposal is missing. {r.paired:,} withdrawal/deposit pairs were matched
+automatically as transfers between your own wallets.</p>
+<table><tr><th>Type</th><th>Asset</th><th>Description</th><th class='n'>Rows</th>
+<th class='n'>Quantity</th><th class='n'>Value</th><th>Dates</th><th>Example rows</th></tr>
+{mv}</table></section>""")
+
     if warnings:
         out.append(f"<section class='warn'><h2>Warnings ({len(warnings)})</h2><ul class='msgs'>"
                    + "".join(f"<li>{e(m)}</li>" for m in warnings[:300])

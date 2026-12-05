@@ -63,11 +63,49 @@ class YearSummary:
 
 
 @dataclass
+class MovementGroup:
+    """Unmatched deposits or withdrawals sharing type, asset and description."""
+    type: str
+    asset: str
+    description: str
+    count: int = 0
+    qty: Decimal = ZERO
+    gbp: Decimal = ZERO
+    first: object = None
+    last: object = None
+    rows: list[str] = field(default_factory=list)
+
+
+@dataclass
 class Report:
     years: dict[int, YearSummary]
     pools: dict[str, Pool]
     warnings: list[str]
     errors: list[str]
+    movements: list[MovementGroup] = field(default_factory=list)
+    paired: int = 0
+
+
+_NOISE = re.compile(r"0x[0-9a-fA-F]{6,}|\b[0-9A-Za-z]{25,}\b|\d[\d.,]*")
+
+
+def group_movements(txs: list[Transaction]) -> list[MovementGroup]:
+    groups: dict[tuple, MovementGroup] = {}
+    for t in txs:
+        asset = t.received_asset or t.sent_asset or "?"
+        qty = t.received_amount or t.sent_amount or ZERO
+        desc = " ".join(_NOISE.sub("#", t.description or t.label or "").split()) or "(no description)"
+        key = (t.type.value, asset, desc.lower())
+        g = groups.setdefault(key, MovementGroup(t.type.value, asset, desc))
+        g.count += 1
+        g.qty += qty
+        g.gbp += t.value_gbp or ZERO
+        day = taxyear.uk_date(t.timestamp)
+        g.first = day if g.first is None or day < g.first else g.first
+        g.last = day if g.last is None or day > g.last else g.last
+        if len(g.rows) < 5:
+            g.rows.append(t.source.split(" ")[0])
+    return sorted(groups.values(), key=lambda g: -g.gbp)
 
 
 def load(paths: list[str | Path]) -> tuple[list[Transaction], list[str], list[str]]:
@@ -118,7 +156,8 @@ def build(txs: list[Transaction]) -> Report:
     for ys in years.values():
         ys.disposals.sort(key=lambda d: (d.day, d.asset))
     pools = {a: r.pool for a, r in results.items() if r.pool and r.pool.qty > 0}
-    return Report(dict(sorted(years.items())), pools, warnings, norm.errors)
+    return Report(dict(sorted(years.items())), pools, warnings, norm.errors,
+                  group_movements(norm.unmatched), norm.paired)
 
 
 def money(v: Decimal) -> str:
