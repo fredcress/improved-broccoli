@@ -101,7 +101,26 @@ def gl(v) -> str:
     return f'<td class="n {cls}">{e(money(v))}</td>'
 
 
+def storage_problem() -> str | None:
+    """Explain why the data directory is unusable, or None if it is fine."""
+    d = data_dir()
+    try:
+        imports_dir()
+        probe = imports_dir() / ".write-test"
+        probe.write_bytes(b"")
+        probe.unlink()
+        return None
+    except OSError as exc:
+        return (f"Cannot write to {d}: {exc.strerror or exc}. The container runs as "
+                f"uid {os.getuid()} gid {os.getgid()} - give that user write access to the "
+                "dataset mounted at /data (TrueNAS: Datasets > Permissions > owner 'apps'), "
+                "then restart the stack.")
+
+
 def render(year: int | None) -> bytes:
+    problem = storage_problem()
+    if problem:
+        return page(f"<section class='err'><h2>Storage problem</h2><p>{e(problem)}</p></section>")
     files, r, errors, warnings = compute()
     out = []
 
@@ -297,6 +316,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(b"upload too large", "text/plain", 413)
         body = self.rfile.read(length)
         if url.path == "/upload":
+            if storage_problem():
+                return self._redirect("/")
             saved = 0
             for name, data in parse_uploads(self.headers.get("Content-Type", ""), body):
                 safe = safe_name(name)
@@ -318,7 +339,9 @@ class Handler(BaseHTTPRequestHandler):
 
 def serve(host: str = "0.0.0.0", port: int | None = None) -> None:
     port = port or int(os.environ.get("CRYPTOP_PORT", "8080"))
-    imports_dir()
+    problem = storage_problem()
+    if problem:
+        print(f"WARNING: {problem}", flush=True)
     httpd = ThreadingHTTPServer((host, port), Handler)
     print(f"cryptop {__version__} listening on http://{host}:{port} (data: {data_dir()})",
           flush=True)
