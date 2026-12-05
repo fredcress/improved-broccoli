@@ -226,9 +226,10 @@ href="/disposals.csv?year={y}">download CSV</a></h2>
 <p class="muted" style="margin-top:12px">Ledger with running balance (find where a coin goes
 negative): {links}</p></section>""")
 
-    if rules:
+    if rules is not None:
         rr = "".join(
             f"<tr><td>{e(rule.direction)}</td><td><code>{e(rule.match)}</code></td>"
+            f"<td>{e(rule.asset or 'any')}</td>"
             f"<td>{e(rules_mod.ACTIONS[rule.direction][rule.action])}</td>"
             f"<td class='n'>{r.rule_hits.get(i, 0):,}</td>"
             f"<td><form class='inline' method='post' action='/rules/delete'>"
@@ -237,10 +238,12 @@ negative): {links}</p></section>""")
             for i, rule in enumerate(rules))
         out.append(f"""<section><h2>Classification rules</h2>
 <p class="muted">Applied to deposits/withdrawals that Koinly left unlabelled and that were not
-matched as transfers. A rule matches when the description contains the text (any coin).
-Rows already tagged in Koinly (e.g. <code>reward</code>) are not affected.</p>
-<table><tr><th>Applies to</th><th>Description contains</th><th>Treated as</th>
-<th class='n'>Rows</th><th></th></tr>{rr}</table></section>""")
+matched as transfers. A rule matches when the description contains the text; the first
+matching rule wins. Rows already tagged in Koinly (e.g. <code>reward</code>) are not affected.
+<a href="/rules/edit">Edit all rules as text</a></p>
+<table><tr><th>Applies to</th><th>Description contains</th><th>Coin</th><th>Treated as</th>
+<th class='n'>Rows</th><th></th></tr>{rr or "<tr><td colspan=6 class='muted'>No rules.</td></tr>"}
+</table></section>""")
 
     if r.movements:
         mv = "".join(
@@ -248,7 +251,7 @@ Rows already tagged in Koinly (e.g. <code>reward</code>) are not affected.</p>
             f"<td class='n'>{g.count:,}</td><td class='n'>{e(str(g.qty.normalize()))}</td>"
             f"<td class='n'>{e(money(g.gbp))}</td><td>{g.first} &ndash; {g.last}</td>"
             f"<td class='muted'><code>{e(', '.join(g.rows))}</code></td>"
-            f"<td>{rule_form(g.type, g.description)}</td></tr>"
+            f"<td>{rule_form(g.type, g.description, g.asset)}</td></tr>"
             for g in r.movements)
         n = sum(g.count for g in r.movements)
         out.append(f"""<section class='warn'><h2>Unclassified deposits &amp; withdrawals
@@ -301,12 +304,36 @@ cryptop knows you acquired.</p>{jump}
 <th class='n'>Balance</th><th>Note</th><th>Row</th></tr>{''.join(rows)}</table></section>""")
 
 
-def rule_form(direction: str, description: str) -> str:
-    if direction not in rules_mod.ACTIONS or description == "(no description)":
-        return "<span class='muted'>no description to match</span>"
+def render_rules_editor(text: str | None = None, error: str | None = None) -> bytes:
+    if text is None:
+        try:
+            text = rules_mod.to_json(load_rules())
+        except (ValueError, KeyError) as exc:
+            text, error = rules_path().read_text(), str(exc)
+    actions = "".join(
+        f"<tr><td>{e(d)}</td><td><code>{e(k)}</code></td><td>{e(v)}</td></tr>"
+        for d, acts in rules_mod.ACTIONS.items() for k, v in acts.items())
+    err = f"<p class='loss'><b>Not saved:</b> {e(error)}</p>" if error else ""
+    return page(f"""<section><p><a href="/">&larr; Back</a></p><h2>Edit rules</h2>{err}
+<p class="muted">A JSON list. Each rule: <code>direction</code> (deposit / withdrawal),
+<code>match</code> (text the cleaned description contains, case-insensitive; numbers show as
+<code>#</code>), <code>action</code>, and optional <code>asset</code> (only that coin; required
+when match is <code>(no description)</code>). The first matching rule wins.</p>
+<form method="post" action="/rules/edit">
+<textarea name="rules" rows="28" style="width:100%;font:13px ui-monospace,monospace">{e(text)}</textarea>
+<p><button>Save rules</button></p></form>
+<table><tr><th>Direction</th><th>Action</th><th>Meaning</th></tr>{actions}</table></section>""")
+
+
+def rule_form(direction: str, description: str, asset: str = "") -> str:
+    if direction not in rules_mod.ACTIONS:
+        return ""
+    # Rows with no description can only be matched per coin.
+    asset_field = (f"<input type='hidden' name='asset' value='{e(asset)}'>"
+                   if description == rules_mod.NO_DESCRIPTION else "")
     opts = "".join(f"<option value='{k}'>{e(v.split(' - ')[0])}</option>"
                    for k, v in rules_mod.ACTIONS[direction].items())
-    return (f"<form class='inline' method='post' action='/rules'>"
+    return (f"<form class='inline' method='post' action='/rules'>{asset_field}"
             f"<input type='hidden' name='direction' value='{e(direction)}'>"
             f"<input type='hidden' name='match' value='{e(description)}'>"
             f"<select name='action'>{opts}</select> <button>Apply</button></form>")
@@ -398,6 +425,8 @@ class Handler(BaseHTTPRequestHandler):
         year = int(q["year"][0]) if q.get("year", [""])[0].isdigit() else None
         if url.path == "/":
             return self._send(render(year))
+        if url.path == "/rules/edit":
+            return self._send(render_rules_editor())
         if url.path == "/asset" and q.get("name"):
             return self._send(render_asset(q["name"][0].upper()))
         if url.path == "/disposals.csv" and year:
@@ -431,13 +460,23 @@ class Handler(BaseHTTPRequestHandler):
             form = {k: v[0] for k, v in parse_qs(body.decode("utf-8", "replace")).items()}
             try:
                 rule = rules_mod.validate(form.get("direction", ""), form.get("match", ""),
-                                          form.get("action", ""))
+                                          form.get("action", ""), form.get("asset", ""))
             except ValueError as exc:
                 return self._send(page(f"<section class='err'><h2>Rule not saved</h2>"
                                        f"<p>{e(str(exc))}</p><a href='/'>Back</a></section>"), status=400)
             rules = [x for x in load_rules()
-                     if (x.direction, x.match) != (rule.direction, rule.match)]
+                     if (x.direction, x.match, x.asset) != (rule.direction, rule.match, rule.asset)]
             rules_mod.save(rules_path(), rules + [rule])
+            return self._redirect("/")
+        if url.path == "/rules/edit":
+            form = {k: v[0] for k, v in parse_qs(body.decode("utf-8", "replace"),
+                                                 keep_blank_values=True).items()}
+            text = form.get("rules", "")
+            try:
+                rules = rules_mod.from_json(text)
+            except ValueError as exc:  # includes JSON syntax errors
+                return self._send(render_rules_editor(text, str(exc)), status=400)
+            rules_mod.save(rules_path(), rules)
             return self._redirect("/")
         if url.path == "/rules/delete":
             form = {k: v[0] for k, v in parse_qs(body.decode("utf-8", "replace")).items()}

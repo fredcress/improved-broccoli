@@ -17,6 +17,7 @@ from .models import ZERO, Transaction, TxType
 
 ACTIONS = {
     "deposit": {
+        "purchase": "Purchase - bought (e.g. by card); cost = market value",
         "income": "Income - taxed as income; value becomes the cost",
         "gift_in": "Gift / bonus / cashback - not income; cost = market value",
         "zero_cost": "Zero cost - cautious; full value taxed as gain when sold",
@@ -40,7 +41,10 @@ _NOISE = re.compile(r"0x[0-9a-fA-F]{6,}|\b[0-9A-Za-z]{25,}\b|\d[\d.,]*")
 
 def clean_description(t: Transaction) -> str:
     """Description with addresses, hashes and numbers replaced, for grouping/matching."""
-    return " ".join(_NOISE.sub("#", t.description or t.label or "").split()) or "(no description)"
+    return " ".join(_NOISE.sub("#", t.description or t.label or "").split()) or NO_DESCRIPTION
+
+
+NO_DESCRIPTION = "(no description)"
 
 
 @dataclass
@@ -48,21 +52,45 @@ class Rule:
     direction: str  # "deposit" | "withdrawal"
     match: str      # lower-case substring of the cleaned description
     action: str
+    asset: str = ""  # optional: only this coin
 
     def applies(self, t: Transaction) -> bool:
-        return (t.type.value == self.direction
-                and self.match in clean_description(t).lower())
+        if t.type.value != self.direction:
+            return False
+        if self.asset and (t.received_asset or t.sent_asset) != self.asset:
+            return False
+        return self.match in clean_description(t).lower()
 
 
-def validate(direction: str, match: str, action: str) -> Rule:
+def validate(direction: str, match: str, action: str, asset: str = "") -> Rule:
     if direction not in ACTIONS:
         raise ValueError(f"unknown direction {direction!r}")
     if action not in ACTIONS[direction]:
-        raise ValueError(f"action {action!r} not allowed for {direction}")
+        raise ValueError(f"action {action!r} not allowed for {direction} "
+                         f"(allowed: {', '.join(ACTIONS[direction])})")
     match = " ".join(match.lower().split())
+    asset = asset.strip().upper()
     if not match:
         raise ValueError("match text is empty")
-    return Rule(direction, match, action)
+    if match == NO_DESCRIPTION and not asset:
+        raise ValueError("a rule for rows with no description must name a coin")
+    return Rule(direction, match, action, asset)
+
+
+def from_json(text: str) -> list[Rule]:
+    data = json.loads(text or "[]")
+    if not isinstance(data, list):
+        raise ValueError("rules must be a JSON list")
+    out = []
+    for i, r in enumerate(data, 1):
+        if not isinstance(r, dict):
+            raise ValueError(f"rule {i} is not an object")
+        try:
+            out.append(validate(r.get("direction", ""), r.get("match", ""),
+                                r.get("action", ""), r.get("asset", "") or ""))
+        except ValueError as exc:
+            raise ValueError(f"rule {i}: {exc}") from None
+    return out
 
 
 def load(path: Path) -> list[Rule]:
@@ -73,13 +101,22 @@ def load(path: Path) -> list[Rule]:
         except OSError:
             pass
         return rules
-    data = json.loads(path.read_text() or "[]")
-    return [validate(r["direction"], r["match"], r["action"]) for r in data]
+    return from_json(path.read_text())
+
+
+def to_json(rules: list[Rule]) -> str:
+    out = []
+    for r in rules:
+        d = {"direction": r.direction, "match": r.match, "action": r.action}
+        if r.asset:
+            d["asset"] = r.asset
+        out.append(d)
+    return json.dumps(out, indent=2)
 
 
 def save(path: Path, rules: list[Rule]) -> None:
     tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps([dataclasses.asdict(r) for r in rules], indent=2))
+    tmp.write_text(to_json(rules))
     os.replace(tmp, path)
 
 
@@ -102,7 +139,7 @@ def _reclassify(t: Transaction, action: str) -> Transaction:
     label = t.label or t.description
     if action == "income":
         return dataclasses.replace(t, type=TxType.INCOME, label=label)
-    if action == "gift_in":
+    if action in ("gift_in", "purchase"):
         return dataclasses.replace(t, type=TxType.GIFT_IN, label=label)
     if action == "zero_cost":
         return dataclasses.replace(t, type=TxType.GIFT_IN, value_gbp=ZERO, label=label)

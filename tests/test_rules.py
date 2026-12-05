@@ -82,5 +82,39 @@ class Rules(unittest.TestCase):
             self.assertEqual(rules.load(p), DEFAULTS[:1])
 
 
+class RulesV2(unittest.TestCase):
+    def test_purchase_is_acquisition_at_value_not_income(self):
+        rs = [rules.validate("deposit", "buy cro", "purchase")]
+        r = build([dep("2020-09-21T10:00", 1000, 120, "Buy CRO")], rs)
+        self.assertEqual(r.pools["CRO"].cost, D(120))
+        self.assertEqual(r.movements, [])
+        self.assertNotIn(2020, r.years)
+
+    def test_no_description_rule_needs_and_respects_asset(self):
+        with self.assertRaises(ValueError):
+            rules.validate("deposit", "(no description)", "transfer")
+        rs = [rules.validate("deposit", "(no description)", "transfer", "eth")]
+        r = build([dep("2022-07-04T10:00", "0.021", 18, "", asset="ETH"),
+                   dep("2022-07-04T10:00", "0.001", 1, "", asset="BTC")], rs)
+        self.assertEqual([(g.asset, g.description) for g in r.movements],
+                         [("BTC", "(no description)")])
+
+    def test_asset_restricts_description_rule(self):
+        rs = [rules.validate("withdrawal", "ledger", "transfer", "CRO")]
+        r = build([wd("2023-03-20T10:00", 10, 1, "Ledger"),
+                   wd("2023-03-20T10:00", 1, 1, "Ledger", asset="BTC")], rs)
+        self.assertEqual([g.asset for g in r.movements], ["BTC"])
+
+    def test_json_roundtrip_and_errors(self):
+        rs = rules.from_json('[{"direction":"deposit","match":"Buy CRO","action":"purchase"},'
+                             '{"direction":"withdrawal","match":"(no description)",'
+                             '"action":"transfer","asset":"eth"}]')
+        self.assertEqual(rules.from_json(rules.to_json(rs)), rs)
+        self.assertEqual(rs[1].asset, "ETH")
+        for bad in ['{"a":1}', '[{"direction":"deposit","match":"x","action":"spend"}]', '[oops']:
+            with self.assertRaises(ValueError):
+                rules.from_json(bad)
+
+
 if __name__ == "__main__":
     unittest.main()
