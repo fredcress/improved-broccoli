@@ -1,10 +1,31 @@
-# Dockge stack. For now this runs the CLI against CSVs in ./data:
-#   docker compose run --rm cryptop report /data/koinly.csv --csv /data/disposals.csv
-# A web UI service will be added here later.
+# cryptop - Dockge stack
+#
+# 1. In Dockge: + Compose, name it "cryptop", paste this file, Deploy.
+# 2. Open http://<truenas-ip>:8765 and upload your Koinly CSV export.
+#
+# Data (uploaded CSVs) lives in the volume below - on TrueNAS point it at a
+# dataset you snapshot, e.g. /mnt/<pool>/apps/cryptop. The dataset must be
+# writable by the user set in `user:` (568 = TrueNAS "apps" user).
 services:
   cryptop:
-    build: .
-    image: cryptop:local
+    image: ghcr.io/fredcress/improved-broccoli:latest
+    # Or build from a local clone instead of pulling:
+    # build: .
+    container_name: cryptop
+    restart: unless-stopped
+    user: "568:568"
+    ports:
+      - "8765:8080"
+    environment:
+      TZ: Europe/London
+      # Optional: require a password (any username) in the browser
+      # CRYPTOP_PASSWORD: change-me
     volumes:
-      - ./data:/data   # on TrueNAS, point this at a dataset with snapshots
-    network_mode: none # the tax engine needs no network access
+      - /mnt/tank/apps/cryptop:/data
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL

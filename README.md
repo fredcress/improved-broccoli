@@ -25,11 +25,25 @@ PYTHONPATH=src python3 -m cryptop report data/koinly.csv            # all years
 PYTHONPATH=src python3 -m cryptop report data/koinly.csv --year 2024 -v --csv out.csv
 ```
 
-Docker / Dockge: put exports in `./data`, then
+### Web UI
 
 ```bash
-docker compose run --rm cryptop report /data/koinly.csv --year 2024 -v
+CRYPTOP_DATA=./data PYTHONPATH=src python3 -m cryptop serve   # http://localhost:8080
 ```
+
+### TrueNAS / Dockge
+
+A GitHub Action builds `ghcr.io/fredcress/improved-broccoli:latest` (amd64 + arm64)
+on every push to `main`, after the tests pass.
+
+1. On TrueNAS create a dataset for the data, e.g. `/mnt/tank/apps/cryptop`, owned by
+   the `apps` user (568) - or change `user:` in `compose.yaml` to match.
+2. In Dockge: **+ Compose**, name it `cryptop`, paste `compose.yaml`, set the volume
+   path to your dataset, **Deploy**.
+3. Open `http://<truenas-ip>:8765`, upload your Koinly CSV.
+
+Keep it on your LAN or behind a VPN (Tailscale etc.). Set `CRYPTOP_PASSWORD` to
+require a password.
 
 ## Koinly export
 
@@ -55,4 +69,5 @@ src/cryptop/
   uk/matching.py        same-day, B&B, Section 104
   uk/taxyear.py         tax years, exempt amounts
   report.py, cli.py     summaries and command line
+  web.py                web UI (standard library http.server)
 ```

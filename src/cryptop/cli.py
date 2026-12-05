@@ -61,6 +61,12 @@ def cmd_report(args) -> int:
     return 1 if errors else 0
 
 
+def cmd_serve(args) -> int:
+    from .web import serve
+    serve(args.host, args.port)
+    return 0
+
+
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(prog="cryptop", description="UK crypto CGT calculator")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -70,6 +76,10 @@ def main(argv=None) -> int:
     rp.add_argument("--csv", help="write disposals to this CSV")
     rp.add_argument("-v", "--verbose", action="store_true", help="list every disposal")
     rp.set_defaults(func=cmd_report)
+    sp = sub.add_parser("serve", help="run the web UI")
+    sp.add_argument("--host", default="0.0.0.0")
+    sp.add_argument("--port", type=int)
+    sp.set_defaults(func=cmd_serve)
     args = p.parse_args(argv)
     return args.func(args)
 
